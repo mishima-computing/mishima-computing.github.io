@@ -5,7 +5,6 @@ This package adds the first implementation layer for **AI検索・AIエージェ
 ## What it adds
 
 - `agent-readiness/index.html` — public service page for AI search and browser-agent readiness
-- `agent-readiness/manifest.json` — machine-readable public manifest for agents
 - `robots.txt` — crawler policy with sitemap declaration
 - `sitemap.xml` — public URL discovery map
 - `tools/apply_agent_readiness.py` — safe patch script for homepage navigation, homepage JSON-LD, and footer links
@@ -27,7 +26,6 @@ git push
 ## Validate after deploy
 
 - Open `https://mishima-computing.github.io/agent-readiness/`
-- Open `https://mishima-computing.github.io/agent-readiness/manifest.json`
 - Open `https://mishima-computing.github.io/robots.txt`
 - Open `https://mishima-computing.github.io/sitemap.xml`
 - Test structured data with Google's Rich Results Test or Schema Markup Validator

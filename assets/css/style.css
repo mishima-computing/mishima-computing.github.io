@@ -324,11 +324,10 @@ html[lang="en"] .lang-ja:has(+ .lang-en) {
 }
 
 .nav-brand img {
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  border: 2px solid var(--primary);
-  box-shadow: 0 0 10px var(--primary-glow);
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  object-fit: contain;
 }
 
 .nav-brand .brand-jp {
@@ -1153,9 +1152,9 @@ html[lang="en"] .lang-ja:has(+ .lang-en) {
 }
 
 .footer-logo img {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
 }
 
 .footer-desc {
@@ -1587,9 +1586,9 @@ html[lang="en"] .lang-ja:has(+ .lang-en) {
   }
 
   .nav-brand img {
-    width: 34px;
-    height: 34px;
-    flex: 0 0 34px;
+    width: 40px;
+    height: 40px;
+    flex: 0 0 40px;
   }
 
   .nav-brand .brand-jp {

@@ -36,6 +36,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform float uQuality;  // 0.0 = reduced, 1.0 = full
   uniform float uCalm;     // 0.0 = hero intensity, 1.0 = calm ground
   uniform vec4  uFish;     // x: run 0..1 (<0 idle), y: lane, z: seed, w: size
+  uniform vec4  uEel;      // independent run, lane, tail phase, body scale
 
   #define TAU 6.28318530718
   #define FBM_M mat2(1.62, 1.18, -1.18, 1.62)
@@ -232,6 +233,46 @@ const FRAGMENT_SHADER = /* glsl */ `
     return clamp(body + tail * 0.95 + pec * 0.70 + dors * 0.55, 0.0, 1.0);
   }
 
+  /* ---------------- unagi (鰻), an undulating ribbon seen from above ------
+     s runs from the rounded head to the slender tail. A wave travels in
+     that same direction, growing along the body as it propels the eel. */
+
+  vec2 eelSpine(float s, float t, float seed) {
+    float amplitude = 0.018 + 0.255 * pow(s, 1.65);
+    return vec2(amplitude * sin(s * TAU * 1.45 - t * 4.6 + seed * TAU),
+                0.90 - 2.65 * s);
+  }
+
+  float eelRadius(float s) {
+    return mix(0.080, 0.004, pow(s, 1.35))
+         + 0.014 * sin(min(s * 3.0, 1.0) * 3.14159265) * (1.0 - s);
+  }
+
+  float unagi(vec2 p, float t, float seed) {
+    // Tapered capsules follow the complete centreline. Their round ends
+    // leave a soft snout and a continuous pointed tail as the wave bends.
+    float edge = 10.0;
+    vec2 a = eelSpine(0.0, t, seed);
+    for (int i = 0; i < 18; i++) {
+      float s0 = float(i) / 18.0;
+      float s1 = float(i + 1) / 18.0;
+      vec2 b = eelSpine(s1, t, seed);
+      vec2 segment = b - a;
+      float along = clamp(dot(p - a, segment) / dot(segment, segment), 0.0, 1.0);
+      float radius = mix(eelRadius(s0), eelRadius(s1), along);
+      edge = min(edge, length(p - mix(a, b, along)) - radius);
+      a = b;
+    }
+    float body = 1.0 - smoothstep(-0.006, 0.009, edge);
+
+    // Small paired pectoral fins just behind the head, swept backward.
+    vec2 neck = eelSpine(0.10, t, seed);
+    vec2 fin = vec2(abs(p.x - neck.x), p.y - neck.y) - vec2(0.090, -0.035);
+    mat2 turn = mat2(0.90, -0.436, 0.436, 0.90);
+    float pec = 1.0 - smoothstep(0.78, 1.12, length((turn * fin) / vec2(0.027, 0.080)));
+    return max(body, pec * 0.65);
+  }
+
   /* ---------------- caustic light net ---------------- */
 
   float causticOctave(vec2 p0, float t) {
@@ -340,6 +381,40 @@ const FRAGMENT_SHADER = /* glsl */ `
       }
     }
 
+    // The eel has its own journey and can pass the ayu in the same frame.
+    // Draw both its body and its offset shadow through the water's normal.
+    float eelM = 0.0;
+    vec3 eelCol = vec3(0.0);
+    if (uEel.x >= 0.0) {
+      float ey = mix(-0.22, 1.36, uEel.x);
+      float course = uEel.x * 4.5 + uEel.z * TAU;
+      vec2 centre = vec2(uEel.y + 0.035 * sin(course), ey);
+      vec2 euv = uv + grad * depth * 0.09;
+      vec2 rel = (euv - centre) * vec2(aspect, 1.0);
+      float es = uEel.w * mix(1.0, 0.65, clamp(ey, 0.0, 1.0));
+      vec2 shadowOffset = L.xy * depth * 0.10;
+
+      // A circular bound encloses every tail pose and the full shadow even
+      // as the animal turns; neither is clipped by a narrow body rectangle.
+      if (length(rel) < es * 1.90 + length(shadowOffset)) {
+        float tilt = 0.22 * cos(course);
+        mat2 rot = mat2(cos(tilt), -sin(tilt), sin(tilt), cos(tilt));
+        vec2 p = (rot * rel) / es;
+        eelM = unagi(p, t, uEel.z);
+        float shadow = unagi((rot * (rel + shadowOffset)) / es, t, uEel.z);
+        bed *= 1.0 - 0.35 * shadow * (1.0 - eelM);
+
+        float s = clamp((0.90 - p.y) / 2.65, 0.0, 1.0);
+        float flank = clamp(abs(p.x - eelSpine(s, t, uEel.z).x) / eelRadius(s), 0.0, 1.0);
+        eelCol = mix(vec3(0.060, 0.085, 0.105), vec3(0.185, 0.225, 0.240), flank);
+        eelCol += vec3(0.025, 0.035, 0.040) * (1.0 - flank) + ca * vec3(0.10, 0.15, 0.17);
+        vec2 head = p - eelSpine(0.0, t, uEel.z);
+        float eyes = 1.0 - smoothstep(0.008, 0.017, length(vec2(abs(head.x) - 0.047, head.y - 0.027)));
+        eelCol = mix(eelCol, vec3(0.025, 0.035, 0.040), eyes * 0.7);
+        bed = mix(bed, eelCol, eelM * 0.96);
+      }
+    }
+
     // Water column: Beer-Lambert absorption of clear spring water.
     vec3 ext = vec3(1.05, 0.30, 0.17);
     float path = depth * mix(1.00, 1.55, lod);
@@ -348,6 +423,7 @@ const FRAGMENT_SHADER = /* glsl */ `
 
     vec3 col = bed * trans + scatter * (1.0 - trans);
     col += fishCol * fishM * 0.12;   // mid-water, so less absorbed than the bed
+    col += eelCol * eelM * 0.10;
     col += vec3(0.95, 0.97, 0.90) * flower * 0.90 * trans;
 
     // Sky reflected off the surface (Fresnel).
@@ -436,7 +512,8 @@ function boot() {
     uPointer: { value: new THREE.Vector2(0, 0) },
     uQuality: { value: weakGpu ? 0.0 : 1.0 },
     uCalm: { value: calm },
-    uFish: { value: new THREE.Vector4(-1, 0.5, 0, 0.075) }
+    uFish: { value: new THREE.Vector4(-1, 0.5, 0, 0.075) },
+    uEel: { value: new THREE.Vector4(-1, 0.65, 0, 0.115) }
   };
 
   // A calm ground should drift, not run.
@@ -503,6 +580,28 @@ function boot() {
     scheduleFish(now, false);
   }
 
+  // The first snout enters the viewport at about five seconds. Later eels
+  // cross every 34–46 seconds, independently of the ayu's upstream run.
+  const EEL_SWIM = 18;
+  let eelAt = 0;
+
+  function scheduleEel(now, first) {
+    eelAt = now + (first ? 3.5 + Math.random() * 0.4 : 16 + Math.random() * 12);
+    const eel = uniforms.uEel.value;
+    eel.y = 0.22 + Math.random() * 0.56;
+    eel.z = Math.random();
+    eel.w = 0.105 + Math.random() * 0.020;
+  }
+
+  function updateEel(now) {
+    const eel = uniforms.uEel.value;
+    const elapsed = now - eelAt;
+    if (elapsed < 0) { eel.x = -1; return; }
+    if (elapsed <= EEL_SWIM) { eel.x = elapsed / EEL_SWIM; return; }
+    eel.x = -1;
+    scheduleEel(now, false);
+  }
+
   const pointerTarget = new THREE.Vector2(0, 0);
   let themeTarget = uniforms.uTheme.value;
   let last = performance.now();
@@ -518,7 +617,10 @@ function boot() {
     uniforms.uTime.value += dt * timeScale;
     uniforms.uTheme.value += (themeTarget - uniforms.uTheme.value) * Math.min(1, dt * 4.0);
     uniforms.uPointer.value.lerp(pointerTarget, Math.min(1, dt * 2.5));
-    if (!calm) updateFish(uniforms.uTime.value);
+    if (!calm) {
+      updateFish(uniforms.uTime.value);
+      updateEel(uniforms.uTime.value);
+    }
 
     draw();
   }
@@ -537,12 +639,15 @@ function boot() {
   }
 
   function sync() {
-    if (onScreen && document.visibilityState === 'visible') start();
+    if (onScreen && document.visibilityState === 'visible' && !reducedMotion.matches) start();
     else stop();
   }
 
   resize();
-  if (!calm) scheduleFish(uniforms.uTime.value, true);
+  if (!calm) {
+    scheduleFish(uniforms.uTime.value, true);
+    scheduleEel(uniforms.uTime.value, true);
+  }
 
   let resizeTimer = 0;
   window.addEventListener('resize', () => {
